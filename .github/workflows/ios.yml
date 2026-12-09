@@ -1,0 +1,35 @@
+name: Build unsigned iPhone IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile for iPhone
+        run: |
+          xcodebuild -version
+          xcodebuild -project DronePhone.xcodeproj -scheme DronePhone -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package and check IPA
+        run: |
+          mkdir -p output/Payload
+          cp -R build/Build/Products/Release-iphoneos/DronePhone.app output/Payload/
+          test -f output/Payload/DronePhone.app/Info.plist
+          test -f output/Payload/DronePhone.app/DronePhone
+          file output/Payload/DronePhone.app/DronePhone | grep arm64
+          cd output
+          /usr/bin/zip -qry DronePhone-unsigned.ipa Payload
+          unzip -t DronePhone-unsigned.ipa
+          shasum -a 256 DronePhone-unsigned.ipa > DronePhone-unsigned.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DronePhone-unsigned
+          path: |
+            output/DronePhone-unsigned.ipa
+            output/DronePhone-unsigned.sha256
+          if-no-files-found: error
