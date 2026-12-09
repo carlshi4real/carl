@@ -1,0 +1,7 @@
+build/
+output/
+*.ipa
+*.p12
+*.mobileprovision
+phone-provision.json
+xcuserdata/
