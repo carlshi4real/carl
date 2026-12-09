@@ -103,6 +103,8 @@ final class DroneLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if let timer { RunLoop.main.add(timer, forMode: .common) }
     }
 
+    @Published var importNotice: String?
+
     func importPairing(_ url: URL) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -111,12 +113,19 @@ final class DroneLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             defer { try? input.close() }
             let data = try input.read(upToCount: 4097) ?? Data()
             guard data.count <= 4096 else { throw Vault.Failure.storage }
-            let config = try JSONDecoder().decode(Pairing.self, from: data)
+            let clean = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
+            let config = try JSONDecoder().decode(Pairing.self, from: clean)
             guard config.bytes != nil else { throw Vault.Failure.storage }
-            try Vault.save(data, "pairing")
+            do { try Vault.save(clean, "pairing") } catch {
+                importNotice = "文件读取成功，但无法保存到钥匙串。请检查安装包签名后重新安装。"; return
+            }
             pairing = config
             disconnect("配置已导入")
-        } catch { message = "无法导入配对文件" }
+            importNotice = "已导入 "+config.name+"，识别码 "+config.code+"。现在可以扫描蓝牙。"
+        } catch {
+            message = "无法导入配对文件"
+            importNotice = "导入失败。请选择解压后的 phone-provision.json，确认文件已下载到手机。错误："+error.localizedDescription
+        }
     }
 
     func scan() {
@@ -346,9 +355,18 @@ struct DroneView: View {
             }
         }
         .padding()
-        .fileImporter(isPresented: $importer, allowedContentTypes: [.json]) { result in
-            if case let .success(url) = result { link.importPairing(url) }
+        .sheet(isPresented: $importer) {
+            PairingPicker { result in
+                importer = false
+                switch result {
+                case .success(let url): link.importPairing(url)
+                case .failure(let error): link.importNotice = "选择文件失败："+error.localizedDescription
+                }
+            }
         }
+        .alert("配置导入", isPresented: Binding(get: { link.importNotice != nil }, set: { if !$0 { link.importNotice = nil } })) {
+            Button("确定") { link.importNotice = nil }
+        } message: { Text(link.importNotice ?? "") }
         .onChange(of: page) { _ in link.center() }
         .onChange(of: bench) { enabled in link.bench = enabled; link.center() }
         .onChange(of: phase) { state in
@@ -419,4 +437,24 @@ struct ShareImage: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: [image], applicationActivities: nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+
+struct PairingPicker: UIViewControllerRepresentable {
+    let completion: (Result<URL, Error>) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(completion) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let completion: (Result<URL, Error>) -> Void
+        init(_ completion: @escaping (Result<URL, Error>) -> Void) { self.completion = completion }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { completion(.success(url)) }
+        }
+    }
 }
